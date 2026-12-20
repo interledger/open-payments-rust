@@ -22,10 +22,12 @@ pub(crate) async fn get_keys(client: &Client, wallet: &WalletAddress) -> Result<
     let keys = document
         .get("keys")
         .and_then(|keys| keys.as_array())
+        .ok_or_else(|| {
+            crate::OpClientError::other("JWKS response is missing a keys array".to_string())
+        })?
+        .iter()
+        .filter(|key| supported_key(key))
         .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(supported_key)
         .map(serde_json::from_value)
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|error| crate::OpClientError::other(error.to_string()))?;
