@@ -23,80 +23,84 @@ impl ValidationOptions<'_> {
     }
 }
 
-fn create_signature_base_string(
+fn signature_base_from_params(
     request: &Request<Option<String>>,
     components: &[&str],
-    created: i64,
-    keyid: &str,
+    signature_params: &str,
 ) -> String {
     let mut parts = Vec::new();
-
     for component in components {
         let value = match *component {
-            "@method" => request.method().as_str(),
-            "@target-uri" => &request.uri().to_string(),
-            "authorization" => request
+            "@method" => request.method().as_str().to_string(),
+            "@target-uri" => request.uri().to_string(),
+            name => request
                 .headers()
-                .get("Authorization")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or(""),
-            "content-digest" => request
-                .headers()
-                .get("Content-Digest")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or(""),
-            "content-length" => request
-                .headers()
-                .get("Content-Length")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or(""),
-            "content-type" => request
-                .headers()
-                .get("Content-Type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or(""),
-            _ => "",
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("")
+                .to_string(),
         };
         parts.push(format!("\"{component}\": {value}"));
     }
-
-    let sig_params = format!(
-        "({});created={};keyid=\"{}\"",
-        components.join(" "),
-        created,
-        keyid
-    );
-    parts.push(format!("\"@signature-params\": {sig_params}"));
-
+    parts.push(format!("\"@signature-params\": {signature_params}"));
     parts.join("\n")
 }
 
-fn parse_signature_input(signature_input: &str) -> Result<(Vec<&str>, i64, String)> {
+fn signature_input_value(signature_input: &str) -> &str {
+    match signature_input.split_once('=') {
+        Some((label, value)) if !label.is_empty() && !label.contains('(') => value,
+        _ => signature_input,
+    }
+}
+
+fn parse_signature_input(signature_input: &str) -> Result<(Vec<String>, String, String)> {
     let mut components = Vec::new();
     let mut created = None;
     let mut keyid = None;
+    let mut alg = None;
 
-    // Remove the sig1= prefix if present
-    let signature_input = signature_input
-        .strip_prefix("sig1=")
-        .unwrap_or(signature_input);
+    let signature_input = signature_input_value(signature_input);
+    let serialized = signature_input.to_string();
 
     for part in signature_input.split(';') {
         if let Some(inner) = part.strip_prefix('(').and_then(|p| p.strip_suffix(')')) {
-            components = inner.split(' ').map(|s| s.trim()).collect();
+            components = inner
+                .split(' ')
+                .map(|component| component.trim().trim_matches('"').to_string())
+                .filter(|component| !component.is_empty())
+                .collect();
         } else if let Some(value) = part.strip_prefix("created=") {
             created = value.parse::<i64>().ok();
         } else if let Some(value) = part.strip_prefix("keyid=") {
             keyid = Some(value.trim_matches('"').to_string());
+        } else if let Some(value) = part.strip_prefix("alg=") {
+            alg = Some(value.trim_matches('"').to_string());
         }
     }
 
-    let created = created
-        .ok_or_else(|| HttpSignatureError::Validation("Missing created field".to_string()))?;
+    if created.is_none() {
+        return Err(HttpSignatureError::Validation(
+            "Missing created field".to_string(),
+        ));
+    }
     let keyid =
         keyid.ok_or_else(|| HttpSignatureError::Validation("Missing keyid field".to_string()))?;
+    if alg.as_deref().is_some_and(|alg| alg != "ed25519") {
+        return Err(HttpSignatureError::Validation(
+            "Signature algorithm does not match the key".to_string(),
+        ));
+    }
 
-    Ok((components, created, keyid))
+    Ok((components, serialized, keyid))
+}
+
+fn signature_bytes(signature: &str) -> &str {
+    let signature = signature.trim();
+    if let Some((_, value)) = signature.split_once('=') {
+        value.trim().trim_start_matches(':').trim_end_matches(':')
+    } else {
+        signature
+    }
 }
 
 pub fn validate_signature(options: ValidationOptions<'_>) -> Result<()> {
@@ -108,7 +112,8 @@ pub fn validate_signature(options: ValidationOptions<'_>) -> Result<()> {
             HttpSignatureError::Validation("Missing Signature-Input header".to_string())
         })?;
 
-    let (components, created, keyid) = parse_signature_input(signature_input)?;
+    let (components, signature_params, keyid) = parse_signature_input(signature_input)?;
+    let _ = keyid;
 
     let signature = options
         .headers
@@ -116,11 +121,12 @@ pub fn validate_signature(options: ValidationOptions<'_>) -> Result<()> {
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| HttpSignatureError::Validation("Missing Signature header".to_string()))?;
 
+    let component_refs: Vec<&str> = components.iter().map(String::as_str).collect();
     let signature_base =
-        create_signature_base_string(options.request, &components, created, &keyid);
+        signature_base_from_params(options.request, &component_refs, &signature_params);
 
     let signature_bytes = STANDARD
-        .decode(signature)
+        .decode(signature_bytes(signature))
         .map_err(|_| HttpSignatureError::Validation("Base64 decode failed".to_string()))?;
 
     let signature_bytes: [u8; 64] = signature_bytes

@@ -15,7 +15,29 @@ pub(crate) async fn get_wallet_address(
 pub(crate) async fn get_keys(client: &Client, wallet: &WalletAddress) -> Result<JsonWebKeySet> {
     let url = format!("{}/jwks.json", wallet.id.trim_end_matches('/'));
 
-    UnauthenticatedRequest::new(client, Method::GET, url)
+    let document: serde_json::Value = UnauthenticatedRequest::new(client, Method::GET, url)
         .build_and_execute()
-        .await
+        .await?;
+
+    let keys = document
+        .get("keys")
+        .and_then(|keys| keys.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(supported_key)
+        .map(serde_json::from_value)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|error| crate::OpClientError::other(error.to_string()))?;
+
+    Ok(JsonWebKeySet { keys })
+}
+
+fn supported_key(key: &serde_json::Value) -> bool {
+    let matches =
+        |field: &str, expected: &str| match key.get(field).and_then(|value| value.as_str()) {
+            Some(value) => value == expected,
+            None => true,
+        };
+    matches("alg", "EdDSA") && matches("kty", "OKP") && matches("crv", "Ed25519")
 }
