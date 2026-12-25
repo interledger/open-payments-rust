@@ -487,4 +487,38 @@ mod tests {
             ValidationOptions::new(&request, &headers, &verifying_key).with_key_id("missing-key");
         assert!(validate_signature(missing_key).is_err());
     }
+
+    #[test]
+    fn test_rejects_signature_alg_that_does_not_match_the_key() {
+        let mut request = Request::new(Some("test body".to_string()));
+        *request.method_mut() = Method::POST;
+        *request.uri_mut() = Uri::from_static("http://example.com");
+
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let verifying_key = VerifyingKey::from(&signing_key);
+        let signature_headers = create_signature_headers(SignOptions::new(
+            &request,
+            &signing_key,
+            "test-key".to_string(),
+        ))
+        .unwrap();
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "Signature-Input",
+            format!("{};alg=\"rsa-pss-sha512\"", signature_headers.signature_input)
+                .parse()
+                .unwrap(),
+        );
+        headers.insert("Signature", signature_headers.signature.parse().unwrap());
+
+        let error = validate_signature(ValidationOptions::new(&request, &headers, &verifying_key))
+            .unwrap_err();
+        match error {
+            HttpSignatureError::Validation(msg) => {
+                assert_eq!(msg, "Signature algorithm does not match the key");
+            }
+            _ => panic!("unexpected error type"),
+        }
+    }
 }

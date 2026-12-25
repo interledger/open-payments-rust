@@ -43,3 +43,33 @@ fn supported_key(key: &serde_json::Value) -> bool {
         };
     matches("alg", "EdDSA") && matches("kty", "OKP") && matches("crv", "Ed25519")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::supported_key;
+    use serde_json::json;
+
+    #[test]
+    fn skips_unsupported_key_types_and_keeps_ed25519_keys() {
+        assert!(supported_key(&json!({
+            "kid": "key-1",
+            "alg": "EdDSA",
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "x": "abc"
+        })));
+        assert!(!supported_key(&json!({
+            "kid": "rsa-key",
+            "alg": "RS256",
+            "kty": "RSA",
+            "n": "abc",
+            "e": "AQAB"
+        })));
+        assert!(supported_key(&json!({
+            "kid": "broken",
+            "alg": "EdDSA",
+            "kty": "OKP",
+            "crv": "Ed25519"
+        })));
+    }
+}
