@@ -67,12 +67,12 @@ fn create_signature_base_string(
         parts.push(format!("\"{component}\": {value}"));
     }
 
-    let sig_params = format!(
-        "({});created={};keyid=\"{}\"",
-        components.join(" "),
-        created,
-        keyid
-    );
+    let quoted = components
+        .iter()
+        .map(|component| format!("\"{component}\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let sig_params = format!("({quoted});created={created};keyid=\"{keyid}\"");
     parts.push(format!("\"@signature-params\": {sig_params}"));
 
     parts.join("\n")
@@ -94,12 +94,15 @@ pub fn create_signature_headers(options: SignOptions<'_>) -> Result<SignatureHea
         create_signature_base_string(options.request, &components, created, &options.key_id);
 
     let signature_bytes = options.private_key.sign(signature_base.as_bytes());
-    let signature = STANDARD.encode(signature_bytes.to_bytes());
+    let signature = format!("sig1=:{}:", STANDARD.encode(signature_bytes.to_bytes()));
 
+    let quoted = components
+        .iter()
+        .map(|component| format!("\"{component}\""))
+        .collect::<Vec<_>>()
+        .join(" ");
     let signature_input = format!(
-        "sig1=({});created={};keyid=\"{}\"",
-        components.join(" "),
-        created,
+        "sig1=({quoted});created={created};keyid=\"{}\"",
         options.key_id
     );
 

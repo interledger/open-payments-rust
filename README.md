@@ -23,7 +23,7 @@ Additionally, this crate contains several modules:
 
 - [`client`](./src/client) contains a Rust client to make requests via the Open Payments API.
 - [`types`](./src/types) contains Rust types for the API.
-- [`http_signature`](./src/http_signature) provides tools for working with [HTTP Message Signatures](https://datatracker.ietf.org/doc/draft-ietf-httpbis-message-signatures).
+- [`http_signature`](./src/http_signature) provides tools for working with [HTTP Message Signatures](https://datatracker.ietf.org/doc/draft-ietf-httpbis-message-signatures). Verification uses the Ed25519 key, rejects a `Signature-Input` `alg` that does not match that key, and can verify one matching signature when a request carries several. `get_keys` skips JWKS keys of a type this client does not support. Signing still uses Ed25519.
 
 ## Dependencies
 
